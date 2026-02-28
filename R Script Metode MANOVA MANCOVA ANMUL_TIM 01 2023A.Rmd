@@ -1,0 +1,363 @@
+---
+title: "R Script Metode MANOVA dan MANCOVA"
+author: "Analisis Multivariat TIM 01 2023A SAINS DATA"
+date: "2025-06-08"
+output: html_document
+---
+
+```{r setup1, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## PreProcessing Data dan Visualisasi Data
+Tahap pra pemrosesan data digunakan untuk mengecek kualitas data dan validitas analisis statistik yang akan dilakukan.
+
+tidyverse: digunakan untuk manipulasi data;
+DecsTools: digunakan untuk fungsi Winsorize, meskipun dalam skrip digunakan fungsi winsorisasi manual
+```{r load libraries}
+#install.packages("tidyverse")
+#install.packages("DescTools")
+
+library(tidyverse)
+library(DescTools)  # untuk Winsorize
+```
+
+ 1. Loading data
+```{r baca_data, echo=TRUE, results='markup'}
+data <- read.csv("heart.csv", stringsAsFactors = FALSE)
+head(data)
+```
+
+2. Cek struktur awal
+Struktur data (str(data)) dan ringkasan statistik (summary(data)) ditampilkan untuk melihat bentuk dan distribusi awal data.
+```{r struktur awal, echo=TRUE}
+str(data)
+summary(data)
+```
+
+3. Cek missing values
+```{r missing val, echo=TRUE}
+cat("Jumlah missing values per kolom:n")
+print(colSums(is.na(data)))
+```
+
+4. Menangani missing values:
+- Kolom numerik: isi dengan median
+- Kolom kategorikal: isi dengan modus (nilai terbanyak)
+```{r Menangani missing values, echo=TRUE}
+
+# Deteksi kolom numerik dan kategorikal
+numeric_vars <- names(data)[sapply(data, is.numeric)]
+categorical_vars <- names(data)[sapply(data, is.character)]
+
+# Imputasi numerik dengan median
+for (col in numeric_vars) {
+  median_value <- median(data[[col]], na.rm = TRUE)
+  data[[col]][is.na(data[[col]])] <- median_value
+}
+
+# Imputasi kategorikal dengan modus
+get_mode <- function(x) {
+  ux <- unique(x)
+  ux[which.max(tabulate(match(x, ux)))]
+}
+for (col in categorical_vars) {
+  mode_value <- get_mode(data[[col]])
+  data[[col]][is.na(data[[col]])] <- mode_value
+}
+```
+
+5. Label Encoder
+Semua variabel kategorikal dikonversi menjadi bentuk numerik, hal ini penting agar data kategorikal bisa diproses. 
+```{r label, echo=FALSE}
+label_mappings <- list()
+
+for (col in categorical_vars) {
+  factor_col <- factor(data[[col]])
+  data[[col]] <- as.integer(factor_col)
+  
+  # Simpan mapping label
+  label_mappings[[col]] <- levels(factor_col)
+}
+
+# Tampilkan hasil mapping
+for (col in names(label_mappings)) {
+  cat(sprintf("Mapping untuk kolom '%s':n", col))
+  mapping <- label_mappings[[col]]
+  for (i in seq_along(mapping)) {
+    cat(sprintf("  %d = %s\n", i, mapping[i]))
+  }
+  cat("n")
+}
+head(data)
+```
+
+6. Penanganan Outlier dan menerapkan winsorization manual ke semua kolom numerik  untuk membatasi nilai ekstrem.
+Nilai dibawah persentil ke-1 diganti dengan nilai persentil ke-1, dan nilai diatas persentil ke-99 diganti dengan nilai persentil ke-99. 
+```{r tangani outlier, echo=TRUE}
+
+winsorize_manual <- function(x, lower = 0.01, upper = 0.99) {
+  qnt <- quantile(x, probs = c(lower, upper), na.rm = TRUE)
+  x[x < qnt[1]] <- qnt[1]
+  x[x > qnt[2]] <- qnt[2]
+  return(x)
+}
+
+for (col in numeric_vars) {
+  data[[col]] <- winsorize_manual(data[[col]])
+}
+```
+
+7. Simpan hasil pre-processing (opsional)
+```{r simpan hasil, echo=TRUE}
+write.csv(data, "heart_preprocessed.csv", row.names = FALSE)
+```
+
+8. Cek hasil akhir
+Struktur dan ringkasan data ditampilkan setelah preprocessing. 
+```{r cek hasil akhir, echo=TRUE}
+str(data)
+summary(data)
+```
+
+9. VISUALISASI 
+```{r visualisasi, echo=TRUE}
+library(ggplot2)
+library(GGally)
+library(dplyr)
+library(corrplot)
+```
+
+Distribusi Usia Pasien
+```{r Distribusi Usia Pasien , echo=TRUE}
+ggplot(data, aes(x = Age)) +
+  geom_histogram(binwidth = 5, fill = "steelblue", color = "black") +
+  labs(title = "Distribusi Usia Pasien", x = "Usia", y = "Frekuensi")
+```
+
+Distribusi Kadar Kolesterol
+```{r Distribusi Kadar Kolesterol, echo=TRUE}
+ggplot(data, aes(x = Cholesterol)) +
+  geom_histogram(binwidth = 20, fill = "darkorange", color = "black") +
+  labs(title = "Distribusi Kadar Kolesterol", x = "Kolesterol (mg/dl)", y = "Frekuensi")
+```
+
+Kadar Kolesterol Berdasarkan Status Penyakit Jantung
+```{r Kadar Kolesterol Berdasarkan Status Penyakit Jantung, echo=TRUE}
+ggplot(data, aes(x = as.factor(HeartDisease), y = Cholesterol, fill = as.factor(HeartDisease))) +
+  geom_boxplot() +
+  labs(title = "Kolesterol berdasarkan Status Penyakit Jantung",
+       x = "Heart Disease (0 = Tidak, 1 = Ya)", y = "Kolesterol (mg/dl)") +
+  scale_fill_manual(values = c("skyblue", "tomato")) +
+  theme_minimal()
+```
+
+Detak Jantung Maksimum Berdasarkan Tipe Nyeri Dada
+```{r Detak Jantung Maksimum Berdasarkan Tipe Nyeri Dada, echo=TRUE}
+ggplot(data, aes(x = ChestPainType, y = MaxHR, fill = ChestPainType)) +
+  geom_boxplot() +
+  labs(title = "Detak Jantung Maksimum Berdasarkan Tipe Nyeri Dada",
+       x = "Tipe Nyeri Dada", y = "Detak Jantung Maksimum") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+Korelasi Matriks
+Heatmap ini memperlihatkan korelasi antar variabel numerik. Beberapa insight penting:
+- Korelasi negatif antara Age dan MaxHR (-0.38), menunjukkan bahwa semakin tua usia pasien, semakin rendah detak jantung maksimum yang dicapai.
+- Korelasi positif antara Age dan Oldpeak (0.26), mengindikasikan bahwa usia yang lebih tinggi cenderung diikuti dengan depresi segmen ST yang lebih besar.
+- Korelasi antar variabel lain relatif rendah, menandakan variabel-variabel tersebut cukup independen satu sama lain.
+
+```{r Korelasi Matriks, echo=TRUE}
+# Pastikan hanya variabel numerik
+numeric_data <- data %>%
+  select(Age, RestingBP, Cholesterol, 
+         MaxHR, Oldpeak)
+
+# Hitung matriks korelasi
+corr_matrix <- cor(numeric_data, use = "complete.obs")
+
+# Tampilkan plot korelasi
+corrplot::corrplot(corr_matrix, method = "color", addCoef.col = "black",
+                   tl.col = "black", number.cex = 0.8, tl.cex = 0.9)
+```
+
+STATISTIK DESKRIPTIF
+```{r stat deskriptif, echo=TRUE}
+library(dplyr)
+library(psych)
+
+# Statistik deskriptif variabel numerik
+data %>% 
+  select(Age, RestingBP, Cholesterol, MaxHR, Oldpeak) %>% 
+  psych::describe()
+
+# Statistik deskriptif variabel kategorikal
+# Frekuensi dan persentase Sex
+table(data$Sex)
+prop.table(table(data$Sex)) * 100
+
+# Frekuensi dan persentase ChestPainType
+table(data$ChestPainType)
+prop.table(table(data$ChestPainType)) * 100
+
+# Frekuensi dan persentase HeartDisease
+table(data$HeartDisease)
+prop.table(table(data$HeartDisease)) * 100
+```
+
+## Uji Asumsi
+Load dateset, dimana menggunakan dataset yang telah di pre-processing sebelumnya
+```{r uji_asumsi, echo=FALSE}
+data <- read.csv("heart_preprocessed.csv")
+head(data)
+```
+
+Memastikan variabel kategorikal sebagai faktor
+```{r variabel kategorikal sebagai faktor, echo=TRUE}
+data$Sex <- as.factor(data$Sex)
+data$ChestPainType <- as.factor(data$ChestPainType)
+```
+
+1. Uji normalitas untuk masing-masing variabel dependen,diuji melalui uji Shapiro-Wilk untuk distribusi univariat
+```{r Shapiro-Wilk, echo=TRUE,  results='markup'}
+shapiro.test(data$RestingBP)
+shapiro.test(data$Cholesterol)
+shapiro.test(data$MaxHR)
+shapiro.test(data$Oldpeak)
+```
+
+2. Uji Multivariat Normalitas (Mardia Test). Uji dilakukan untuk melihat apakah gabungan dari semua variabel dependen mengikuti distribusi multivariat normal.
+```{r mardia Test, echo=TRUE}
+library(MVN)
+data_dep <- data[, c("RestingBP", "Cholesterol", "MaxHR", "Oldpeak")]
+
+mardia_result <- mvn(data = data_dep, mvnTest = "mardia")
+print(mardia_result)
+```
+
+3. Uji Homogenitas Kovarian (Box M Test). Uji ini menilai apakah kovarians antar variabel dependen seragam di seluruh grup. Box’s M Test menghasilkan p-value < 0.05 yang berarti tolak H0. Maka matriks kovarians berbeda antar grup,  yang membuat asumsi homogenitas tidak terpenuhi.
+```{r Box M Test, echo=TRUE}
+#install.packages("biotools") 
+library(biotools)
+
+# Box’s M Test dengan kombinasi faktor
+boxM(data[, c("RestingBP", "Cholesterol", "MaxHR", "Oldpeak")], interaction(data$Sex, data$ChestPainType))
+```
+
+
+4. Uji Multikolinieritas. Multikolinearitas antar variabel dependen diperiksa melalui analisis korelasi dan nilai Variance Inflation Factor (VIF). Nilai korelasi yang terlalu tinggi atau VIF yang melebihi batas tertentu menunjukkan adanya redundansi antar variabel, yang dapat memengaruhi kestabilan model.
+```{r Uji Multikolinieritas, echo=TRUE}
+cor(data[, c("RestingBP", "Cholesterol", "MaxHR", "Oldpeak")])
+```
+
+5. Uji Linieritas (Mancova). Uji memastikan bahwa kovariat berhubungan secara linear dengan masing-masing variabel dependen. Terdapat hubungan linear antara kovariat Age dan variabel dependen. Sehingga asumsi linearitas terpenuhi. Linearitas adalah syarat penting dalam MANCOVA, karena model memprediksi rata-rata linier dari kovariat. 
+```{r Uji Linieritas, echo=FALSE}
+# Scatter plot kovariat vs tiap dependen
+pairs(data[, c("Age", "RestingBP", "Cholesterol", "MaxHR", "Oldpeak")])
+```
+
+6. Homogenitas Regresi. Uji ini memastikan bahwa hubungan antara kovariat dan dependen tidak berubah antar grup (homogen). 
+```{r Homogenitas Regresi, echo=FALSE}
+# Interaksi kovariat dengan faktor
+fit_interaction <- lm(cbind(RestingBP, Cholesterol, MaxHR, Oldpeak) ~ Age * Sex * ChestPainType, data=data)
+anova(fit_interaction)
+```
+
+## TRANSFORMASI STANDARISASI
+Transformasi Z-score
+```{r Transformasi Z-score, echo=TRUE}
+data$zRestingBP    <- scale(data$RestingBP)
+data$zCholesterol  <- scale(data$Cholesterol)
+data$zMaxHR        <- scale(data$MaxHR)
+data$zOldpeak      <- scale(data$Oldpeak)
+```
+
+Uji normalitas univariat setelah transformasi.
+Shapiro-Wilk Test dan Anderson Darling Test pada semua variabel yaitu zRestingBP, zCholesterol, zMaxHR, zOldpeak menunjukkan nilai p-value < 0.05. Hal ini berarti semua variabel tidak berdistribusi normal, meskipun sudah dilakukan transformasi standarisasi (z-score). Maka asumsi normalitas univariat belum terpenuhi. 
+```{r Uji normalitas univariat setelah transformasi, echo=TRUE}
+shapiro.test(data$zRestingBP)
+shapiro.test(data$zCholesterol)
+shapiro.test(data$zMaxHR)
+shapiro.test(data$zOldpeak)
+```
+
+2.  Uji normalitas multivariat (Mardia)
+Skewness Mardia memiliki nilai p-value < 0.05 yang berarti tidak normal. Ada indikasi ketidaksesuaian multivariat. Kurtosis mardia memiliki nilai p-value > 0.05 yang tidak signifikan, berarti kurtosis masih wajar. Maka kesimpulannya data tidak memenuhi asumsi normalitas multivariat berdasarkan uji mardia walaupun sudah dilakukan transformasi standarisasi. 
+```{r Uji normalitas multivariat (Mardia), echo=TRUE}
+library(MVN)
+mvn(data = data[,c("zRestingBP", "zCholesterol", "zMaxHR", "zOldpeak")], mvnTest = "mardia")
+
+# 3.  Box's M Test (Homogenitas kovarians setelah standarisasi)
+boxM(data[,c("zRestingBP", "zCholesterol", "zMaxHR", "zOldpeak")], data$Sex)
+```
+
+## MANOVA
+1. Loading Dataset, dimana dataset yang digunakan merupakan hasil dari tahap pra pemrosesan sebelumnya. Setelah loading dataset, dilakukan pemeriksaan terhadap struktur data untuk memastikan kesesuaiannya dengan analisis MANOVA.
+```{r MANOVA, echo=FALSE}
+data <- read.csv("C:/Users/Friza Chintia Putri/Documents/KULIAH SAINS DATA/SAINS DATA SEM 4/ANALISIS MULTIVARIAT/heart_preprocessed.csv")
+head(data)
+str(data)
+```
+
+2. Analisis Statistik Multivariat MANOVA, digunakan untuk menguji pengaruh utama dan interaksi antara jenis kelamin dan tipe nyeri dada terhadap variabel dependen. Analisis ini bertujuan untuk identifikasi apakah terdapat perbedaan multivariat yang signifikan berdasarkan kombinasi kedua faktor tersebut.
+```{r Analisis Statistik Multivariat MANOVA, echo=TRUE}
+manova_model <- manova(cbind(RestingBP, Cholesterol, MaxHR, Oldpeak) ~ Sex * ChestPainType, data = data)
+manova_model
+```
+
+3. Uji Signifikansi Multivariat (Pillai's Trace). Metode Pillai’s Trace digunakan dalam uji signifikansi karena data tidak memenuhi asumsi MANOVA. Metode ini dipilih karena sifatnya lebih robust, yaitu tetap memberikan hasil yang andal meskipun tidak memenuhi asumsi
+```{r Uji Signifikansi Multivariat1, echo=TRUE}
+summary(manova_model, test = "Pillai")
+```
+
+4. Identifikasi pengaruh masing-masing faktor secara terpisah terhadap setiap variabel, melalui uji ANOVA per variabel. Digunakan setelah MANOVA untuk menguraikan efek per variabel dependen
+```{r uji ANOVA, echo=TRUE}
+summary.aov(manova_model)
+```
+
+5. Visualisasi boxplot, untuk menampilkan distribusi MaxHR berdasarkan ChestPainType, yang dipisahkan berdasarkan jenis kelamin (Sex)
+```{r Visualisasi boxplot, echo=TRUE}
+#install.packages("ggplot2")
+library(ggplot2)
+
+ggplot(data, aes(x = ChestPainType, y = MaxHR)) +
+  geom_boxplot() +
+  stat_summary(fun = mean, geom = "point", shape = 20, size = 3, color = "red") +
+  facet_wrap(~Sex) +
+  labs(
+    title = "MaxHR berdasarkan ChestPainType untuk Setiap Jenis Kelamin",
+    x = "Chest Pain Type",
+    y = "Maximum Heart Rate"
+  ) +
+  theme_minimal()
+```
+
+## MANCOVA
+1. Loading dan membaca dataset dan dilakukan pemilihan variable kategorikal untuk djadikan variabel dependen untuk analisis lebih lanjut.
+```{r MANCOVA, echo=FALSE}
+heart_data <- read.csv("C:/Users/Friza Chintia Putri/Documents/KULIAH SAINS DATA/SAINS DATA SEM 4/ANALISIS MULTIVARIAT/heart_preprocessed.csv")
+str(heart_data)
+
+heart_data$Sex <- as.factor(heart_data$Sex)
+heart_data$ChestPainType <- as.factor(heart_data$ChestPainType)
+
+str(heart_data)
+```
+
+2. Membangun model MANCOVA dengan empat variabel dependen kontinu. Model menguji pengaruh dari dua variabel kategorikal (Sex dan ChestPainType) serta satu kovariat numerik (Age). Penggunaan kovariat dalam model bertujuan untuk mengontrol pengaruh luar, yang dapat memengaruhi hasil analisis.
+```{r membangun model MANCOVA, echo=TRUE}
+mancova_model <- manova(cbind(RestingBP, Cholesterol, MaxHR, Oldpeak) ~ Sex + ChestPainType + Age, data = heart_data)
+
+mancova_model
+```
+
+3. Analisis Uji Signifikansi Multivariat Pillai's Trace dilakukan untuk menilai apakah variabel-variabel independen dan kovariat memiliki pengaruh yang signifikan secara simultan terhadap gabungan empat variabel dependen.
+```{r Analisis Uji Signifikansi Multivariat Pillai Trace, echo=TRUE}
+summary(mancova_model, test = "Pillai")
+```
+
+4. Uji ANCOVA untuk Setiap Variabel Dependen
+```{r Uji ANCOVA untuk Setiap Variabel Dependen, echo=TRUE}
+summary.aov(mancova_model)
+```
